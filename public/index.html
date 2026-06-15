@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Court Reporting Workflow Manager</title>
+  <style>
+    :root {
+      --bg: #0f172a; --panel: #1e293b; --line: #334155;
+      --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8; --good: #22c55e;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg); color: var(--text); }
+    header { padding: 18px 28px; border-bottom: 1px solid var(--line);
+      display: flex; align-items: baseline; gap: 14px; }
+    header h1 { font-size: 20px; margin: 0; }
+    header span { color: var(--muted); font-size: 13px; }
+    main { padding: 24px 28px; max-width: 1200px; margin: 0 auto; display: grid; gap: 24px; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 14px; }
+    .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+    .card .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+    .card .value { font-size: 22px; font-weight: 600; margin-top: 4px; }
+    section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; }
+    section h2 { margin: 0 0 14px; font-size: 16px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+    th { color: var(--muted); font-weight: 500; font-size: 12px; }
+    .badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+    .NEW { background:#475569; color:#fff; } .ASSIGNED { background:#0369a1; color:#fff; }
+    .TRANSCRIBED { background:#7c3aed; color:#fff; } .REVIEWED { background:#b45309; color:#fff; }
+    .COMPLETED { background: var(--good); color:#04240f; }
+    select, input { background:#0f172a; color: var(--text); border:1px solid var(--line);
+      border-radius:6px; padding:6px 8px; font-size:13px; }
+    button { background: var(--accent); color:#04293a; border:none; border-radius:6px;
+      padding:6px 11px; font-weight:600; cursor:pointer; font-size:13px; }
+    button.ghost { background: transparent; color: var(--accent); border:1px solid var(--line); }
+    button:disabled { opacity:.4; cursor:not-allowed; }
+    .row-actions { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+    form.create { display:grid; grid-template-columns: repeat(auto-fit, minmax(140px,1fr)); gap:10px; align-items:end; }
+    form.create .field { display:flex; flex-direction:column; gap:4px; }
+    form.create label { font-size:11px; color: var(--muted); }
+    .money { font-variant-numeric: tabular-nums; }
+    .muted { color: var(--muted); }
+    #toast { position: fixed; bottom: 20px; right: 20px; background:#7f1d1d; color:#fff;
+      padding:10px 14px; border-radius:8px; display:none; max-width: 320px; font-size:13px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>⚖️ Court Reporting Workflow Manager</h1>
+    <span>NEW → ASSIGNED → TRANSCRIBED → REVIEWED → COMPLETED</span>
+  </header>
+  <main>
+    <div class="cards" id="cards"></div>
+
+    <section>
+      <h2>Create Job</h2>
+      <form class="create" id="jobForm">
+        <div class="field"><label>Case name</label><input name="case_name" required placeholder="State v. ..." /></div>
+        <div class="field"><label>Duration (minutes)</label><input name="duration_minutes" type="number" min="1" required value="60" /></div>
+        <div class="field"><label>Location</label>
+          <select name="location" id="locationSel">
+            <option value="physical">physical</option>
+            <option value="remote">remote</option>
+          </select>
+        </div>
+        <div class="field" id="cityField"><label>City (physical)</label><input name="city" placeholder="Jakarta" /></div>
+        <div class="field"><button type="submit">+ Add Job</button></div>
+      </form>
+    </section>
+
+    <section>
+      <h2>Jobs</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>#</th><th>Case</th><th>Dur</th><th>Loc</th><th>Status</th>
+            <th>Reporter</th><th>Editor</th><th>Total Payout</th><th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="jobsBody"></tbody>
+      </table>
+    </section>
+  </main>
+  <div id="toast"></div>
+
+  <script>
+    const NEXT = { NEW:"ASSIGNED", ASSIGNED:"TRANSCRIBED", TRANSCRIBED:"REVIEWED", REVIEWED:"COMPLETED", COMPLETED:null };
+    let reporters = [], editors = [];
+
+    const idr = n => "Rp " + (n||0).toLocaleString("id-ID");
+
+    function toast(msg) {
+      const t = document.getElementById("toast");
+      t.textContent = msg; t.style.display = "block";
+      setTimeout(() => (t.style.display = "none"), 3500);
+    }
+
+    async function api(url, opts) {
+      const res = await fetch(url, { headers: { "Content-Type": "application/json" }, ...opts });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || res.statusText);
+      return data;
+    }
+
+    async function loadAll() {
+      [reporters, editors] = await Promise.all([api("/api/reporters"), api("/api/editors")]);
+      const [jobs, summary] = await Promise.all([api("/api/jobs"), api("/api/summary")]);
+      renderCards(summary);
+      renderJobs(jobs);
+    }
+
+    function renderCards(s) {
+      const byStatus = s.by_status || {};
+      const c = document.getElementById("cards");
+      c.innerHTML = `
+        <div class="card"><div class="label">Jobs</div><div class="value">${s.job_count}</div></div>
+        <div class="card"><div class="label">Total Payout</div><div class="value money">${idr(s.total_payout)}</div></div>
+        <div class="card"><div class="label">Reporter Pay</div><div class="value money">${idr(s.reporter_payout)}</div></div>
+        <div class="card"><div class="label">Editor Pay</div><div class="value money">${idr(s.editor_payout)}</div></div>
+        <div class="card"><div class="label">Completed</div><div class="value">${byStatus.COMPLETED || 0}</div></div>
+      `;
+    }
+
+    function reporterOptions(job) {
+      const opts = reporters.map(r =>
+        `<option value="${r.id}" ${r.id===job.reporter_id?"selected":""} ${!r.available && r.id!==job.reporter_id?"disabled":""}>
+          ${r.name} · ${r.city}${r.available?"":" (busy)"}</option>`).join("");
+      return `<select data-rep="${job.id}"><option value="">auto (same-city)</option>${opts}</select>`;
+    }
+
+    function editorOptions(job) {
+      const opts = editors.map(e =>
+        `<option value="${e.id}" ${e.id===job.editor_id?"selected":""}>${e.name} · ${idr(e.flat_fee)}</option>`).join("");
+      return `<select data-ed="${job.id}"><option value="">choose editor</option>${opts}</select>`;
+    }
+
+    function renderJobs(jobs) {
+      const body = document.getElementById("jobsBody");
+      body.innerHTML = jobs.map(j => {
+        const next = NEXT[j.status];
+        let action = "";
+        if (j.status === "NEW") {
+          action = `${reporterOptions(j)} <button data-assign-rep="${j.id}">Assign</button>`;
+        } else if (j.status === "TRANSCRIBED") {
+          action = `${editorOptions(j)} <button data-assign-ed="${j.id}">Assign</button>`;
+        }
+        const advance = next ? `<button class="ghost" data-status="${j.id}" data-next="${next}">→ ${next}</button>` : `<span class="muted">done</span>`;
+        return `<tr>
+          <td>${j.id}</td>
+          <td>${j.case_name}</td>
+          <td>${j.duration_minutes}m</td>
+          <td>${j.location}${j.city?` · ${j.city}`:""}</td>
+          <td><span class="badge ${j.status}">${j.status}</span></td>
+          <td>${j.reporter_name || '<span class="muted">—</span>'}</td>
+          <td>${j.editor_name || '<span class="muted">—</span>'}</td>
+          <td class="money">${idr(j.payment.total_payout)}</td>
+          <td><div class="row-actions">${action} ${advance}</div></td>
+        </tr>`;
+      }).join("");
+
+      body.querySelectorAll("[data-assign-rep]").forEach(b => b.onclick = async () => {
+        const id = b.dataset.assignRep;
+        const sel = body.querySelector(`[data-rep="${id}"]`);
+        const reporter_id = sel.value ? Number(sel.value) : undefined;
+        await act(() => api(`/api/jobs/${id}/assign-reporter`, { method:"POST", body: JSON.stringify({ reporter_id }) }));
+      });
+      body.querySelectorAll("[data-assign-ed]").forEach(b => b.onclick = async () => {
+        const id = b.dataset.assignEd;
+        const sel = body.querySelector(`[data-ed="${id}"]`);
+        if (!sel.value) return toast("Choose an editor first");
+        await act(() => api(`/api/jobs/${id}/assign-editor`, { method:"POST", body: JSON.stringify({ editor_id: Number(sel.value) }) }));
+      });
+      body.querySelectorAll("[data-status]").forEach(b => b.onclick = async () => {
+        await act(() => api(`/api/jobs/${b.dataset.status}/status`, { method:"POST", body: JSON.stringify({ status: b.dataset.next }) }));
+      });
+    }
+
+    async function act(fn) {
+      try { await fn(); await loadAll(); }
+      catch (e) { toast(e.message); }
+    }
+
+    // Toggle city field based on location
+    const locationSel = document.getElementById("locationSel");
+    const cityField = document.getElementById("cityField");
+    locationSel.onchange = () => { cityField.style.opacity = locationSel.value === "physical" ? "1" : ".4"; };
+
+    document.getElementById("jobForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const payload = {
+        case_name: f.case_name.value.trim(),
+        duration_minutes: Number(f.duration_minutes.value),
+        location: f.location.value,
+        city: f.city.value.trim() || null,
+      };
+      await act(async () => { await api("/api/jobs", { method:"POST", body: JSON.stringify(payload) }); f.reset(); });
+    };
+
+    loadAll().catch(e => toast(e.message));
+  </script>
+</body>
+</html>
