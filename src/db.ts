@@ -4,7 +4,9 @@ import path from "node:path";
 import { DEFAULT_EDITOR_FLAT_FEE } from "./types.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DB_PATH = path.join(__dirname, "..", "data.sqlite");
+// DB_PATH can be overridden (e.g. ":memory:" in tests) for isolation;
+// production defaults to a persistent file next to the project root.
+const DB_PATH = process.env.DB_PATH ?? path.join(__dirname, "..", "data.sqlite");
 
 export const db = new DatabaseSync(DB_PATH);
 
